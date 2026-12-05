@@ -102,6 +102,37 @@ def _build_meal_payload(meal, request, include_comments=True):
     return payload
 
 
+def _build_past_meal_summary(meal):
+    """Build lightweight summary for past meals archive (Figma MB42) using cached/snapshot recipe."""
+    recipe = _resolve_recipe(meal)
+    safe_image_url = None
+    title = None
+    ready_in_minutes = None
+    servings = None
+    calories = None
+
+    if recipe:
+        raw_image_url = recipe.get('image')
+        safe_image_url = raw_image_url if is_safe_external_url(raw_image_url) else None
+        raw_title = str(recipe.get('title') or '').strip()
+        title = raw_title if raw_title else None
+        ready_in_minutes = recipe.get('readyInMinutes', recipe.get('ready_in_minutes'))
+        servings = recipe.get('servings')
+        calories = extract_calories(recipe) if 'nutrition' in recipe else recipe.get('calories')
+
+    return {
+        'id': meal.id,
+        'date': meal.date.isoformat(),
+        'recipe_id': meal.recipe_id,
+        'created_at': meal.created_at.isoformat(),
+        'title': title,
+        'ready_in_minutes': ready_in_minutes,
+        'servings': servings,
+        'calories': calories,
+        'image': safe_image_url,
+    }
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def meal_of_the_day_list(request):
@@ -112,7 +143,7 @@ def meal_of_the_day_list(request):
 
     return Response({
         'today': _build_meal_payload(today_meal, request, include_comments=True),
-        'past_meals': MealOfTheDaySerializer(past_meals, many=True).data,
+        'past_meals': [_build_past_meal_summary(meal) for meal in past_meals],
     })
 
 
@@ -167,11 +198,11 @@ def meal_comments(request, meal_id):
     )
 
 
-@api_view(['DELETE'])
+@api_view(['DELETE', 'POST'])
 @authentication_classes([CsrfExemptSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def delete_meal_comment(request, comment_id):
-    """DELETE /api/food-of-the-day/comments/<comment_id>/ — Delete the authenticated user's own comment."""
+    """DELETE or POST /api/food-of-the-day/comments/<comment_id>/ — Delete the authenticated user's own comment."""
     comment = get_object_or_404(MealComment, id=comment_id, user=request.user)
     comment.delete()
     return Response({'deleted': True, 'comment_id': comment_id}, status=status.HTTP_200_OK)
