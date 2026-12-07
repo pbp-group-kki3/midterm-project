@@ -1,19 +1,23 @@
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import (
     api_view,
     authentication_classes,
+    parser_classes,
     permission_classes,
 )
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 
 from blog.models import SavedArticle
 from comparison.models import SavedComparison
-from main.models import FavoriteProduct
+from main.models import FavoriteProduct, ViewHistory
 from profiles.preferences import ALLERGY_CHOICES, DIET_CHOICES
 from profiles.saved import SAVED_CATEGORIES, saved_items
 from profiles.serializers import ProfileSerializer, RegisterSerializer
@@ -33,7 +37,12 @@ def api_auth_root(request):
             "register": reverse("api_register", request=request),
             "logout": reverse("api_logout", request=request),
             "profile": reverse("api_profile", request=request),
+            "profile_picture_delete": reverse("api_profile_picture_delete", request=request),
+            "profile_delete": reverse("api_profile_delete", request=request),
+            "password_change": reverse("api_change_password", request=request),
             "saved": reverse("api_saved_list", request=request),
+            "history": reverse("api_history_list", request=request),
+            "history_clear": reverse("api_history_clear", request=request),
         },
         status=status.HTTP_200_OK,
     )
@@ -160,9 +169,10 @@ def api_logout(request):
     )
 
 
-@api_view(["GET", "PUT", "PATCH"])
+@api_view(["GET", "POST", "PUT", "PATCH"])
 @authentication_classes([CsrfExemptSessionAuthentication])
 @permission_classes([IsAuthenticated])
+@parser_classes([JSONParser, MultiPartParser, FormParser])
 def api_profile(request):
     profile = request.user.profile
 
@@ -197,6 +207,75 @@ def api_profile(request):
     )
 
 
+@api_view(["POST", "DELETE"])
+@authentication_classes([CsrfExemptSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def api_profile_picture_delete(request):
+    profile = request.user.profile
+    if profile.profile_picture:
+        profile.profile_picture.delete(save=True)
+
+    return Response(
+        {
+            "status": True,
+            "message": "Profile picture removed.",
+            "initial": request.user.username[:1].upper(),
+            "profile": ProfileSerializer(profile, context={"request": request}).data,
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["POST"])
+@authentication_classes([CsrfExemptSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def api_change_password(request):
+    current_password = request.data.get("current_password", "")
+    new_password = request.data.get("new_password", "")
+    confirm_password = request.data.get("confirm_password", "")
+
+    if not request.user.check_password(current_password):
+        return Response(
+            {"status": False, "message": "Current password is incorrect."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if new_password != confirm_password:
+        return Response(
+            {"status": False, "message": "New passwords do not match."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        validate_password(new_password, request.user)
+    except ValidationError as exc:
+        return Response(
+            {"status": False, "message": " ".join(exc.messages)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    request.user.set_password(new_password)
+    request.user.save()
+    update_session_auth_hash(request, request.user)
+    return Response(
+        {"status": True, "message": "Password changed successfully."},
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["POST", "DELETE"])
+@authentication_classes([CsrfExemptSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def api_profile_delete(request):
+    user = request.user
+    logout(request)
+    user.delete()
+    return Response(
+        {"status": True, "message": "Account deleted successfully."},
+        status=status.HTTP_200_OK,
+    )
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def api_saved_list(request):
@@ -208,6 +287,8 @@ def api_saved_list(request):
     raw_items = saved_items(request.user, category)
     serialized = [
         {
+            "id": item.get("id"),
+            "item_type": item.get("item_type"),
             "title": item["title"],
             "type": item["type"],
             "metadata": item["metadata"],
@@ -255,5 +336,47 @@ def api_saved_remove(request, item_type, pk):
     obj.delete()
     return Response(
         {"status": True, "message": "Saved item removed."},
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def api_history_list(request):
+    records = ViewHistory.objects.filter(user=request.user).order_by("-viewed_at")
+    items = [
+        {
+            "id": record.pk,
+            "barcode": record.barcode,
+            "product_name": record.product_name or "Unknown Product",
+            "viewed_at": record.viewed_at.isoformat() if record.viewed_at else None,
+        }
+        for record in records
+    ]
+    return Response(
+        {"count": len(items), "items": items},
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["POST", "DELETE"])
+@authentication_classes([CsrfExemptSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def api_history_delete(request, item_id):
+    record = get_object_or_404(ViewHistory, pk=item_id, user=request.user)
+    record.delete()
+    return Response(
+        {"status": True, "message": "History item removed."},
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["POST", "DELETE"])
+@authentication_classes([CsrfExemptSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def api_history_clear(request):
+    ViewHistory.objects.filter(user=request.user).delete()
+    return Response(
+        {"status": True, "message": "Viewing history cleared."},
         status=status.HTTP_200_OK,
     )

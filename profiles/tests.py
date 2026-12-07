@@ -542,3 +542,116 @@ class SavedBackLinkTests(TestCase):
         from_discover = self.client.get(url)
         self.assertContains(from_discover, 'Back to Discover')
         self.assertNotContains(from_discover, 'Back to Saved')
+
+
+class ProfileApiEndpointTests(TestCase):
+    def setUp(self):
+        self.password = 'SpoonFeed-Test-Password-928!'
+        self.user = User.objects.create_user(
+            username='apiuser',
+            email='apiuser@example.com',
+            password=self.password,
+        )
+        self.other = User.objects.create_user(
+            username='otherapiuser',
+            email='other@example.com',
+            password=self.password,
+        )
+        self.client.force_login(self.user)
+
+    def test_api_profile_picture_delete(self):
+        dummy_image = SimpleUploadedFile(
+            name='avatar.jpg',
+            content=b'fakeimagebytes',
+            content_type='image/jpeg',
+        )
+        self.user.profile.profile_picture = dummy_image
+        self.user.profile.save()
+
+        response = self.client.post(reverse('api_profile_picture_delete'))
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload['status'])
+        self.assertEqual(payload['initial'], 'A')
+        self.user.profile.refresh_from_db()
+        self.assertFalse(bool(self.user.profile.profile_picture))
+
+    def test_api_change_password(self):
+        bad_current = self.client.post(
+            reverse('api_change_password'),
+            data={
+                'current_password': 'wrong',
+                'new_password': 'NewStrongPassword123!',
+                'confirm_password': 'NewStrongPassword123!',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(bad_current.status_code, 400)
+
+        good = self.client.post(
+            reverse('api_change_password'),
+            data={
+                'current_password': self.password,
+                'new_password': 'NewStrongPassword123!',
+                'confirm_password': 'NewStrongPassword123!',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(good.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('NewStrongPassword123!'))
+
+    def test_api_history_list_delete_and_clear(self):
+        from main.models import ViewHistory
+
+        owned = ViewHistory.objects.create(
+            user=self.user,
+            barcode='8991002101234',
+            product_name='Ultra Milk Low Fat',
+        )
+        other_item = ViewHistory.objects.create(
+            user=self.other,
+            barcode='111222333',
+            product_name='Other User Product',
+        )
+
+        listing = self.client.get(reverse('api_history_list'))
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.json()['count'], 1)
+        self.assertEqual(listing.json()['items'][0]['product_name'], 'Ultra Milk Low Fat')
+
+        # Deleting another user's history item must return 404.
+        forbidden = self.client.post(reverse('api_history_delete', args=[other_item.pk]))
+        self.assertEqual(forbidden.status_code, 404)
+
+        delete_owned = self.client.post(reverse('api_history_delete', args=[owned.pk]))
+        self.assertEqual(delete_owned.status_code, 200)
+        self.assertFalse(ViewHistory.objects.filter(pk=owned.pk).exists())
+
+        ViewHistory.objects.create(
+            user=self.user,
+            barcode='555',
+            product_name='Second Product',
+        )
+        cleared = self.client.post(reverse('api_history_clear'))
+        self.assertEqual(cleared.status_code, 200)
+        self.assertEqual(ViewHistory.objects.filter(user=self.user).count(), 0)
+        self.assertTrue(ViewHistory.objects.filter(pk=other_item.pk).exists())
+
+    def test_api_saved_list_includes_id_and_item_type(self):
+        FavoriteProduct.objects.create(
+            user=self.user,
+            barcode='8991002101234',
+            product_name='Ultra Milk Low Fat',
+        )
+        response = self.client.get(reverse('api_saved_list'))
+        self.assertEqual(response.status_code, 200)
+        items = response.json()['items']
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['item_type'], 'product')
+        self.assertIsNotNone(items[0]['id'])
+
+    def test_api_profile_delete(self):
+        response = self.client.post(reverse('api_profile_delete'))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
