@@ -26,6 +26,7 @@ from meal_plan.serializers import (
     MealPlanInputSerializer,
     MealPlanSerializer,
     PlanDaySerializer,
+    RecipeDetailSerializer,
     RecipeSerializer,
     ReplacementSerializer,
 )
@@ -35,6 +36,7 @@ from meal_plan.views import MAX_SWAP_ROUNDS, OFFERS_KEY, _bounded_int, _remember
 
 SNACK_WARNING = "We couldn't add snacks right now, so this plan has no snacks."
 OFFER_GONE = 'That recipe is no longer on offer. Please pick again.'
+RECIPE_GONE = 'That recipe could not be found.'
 LIST_FIELDS = ('diet', 'allergies')
 
 
@@ -208,6 +210,19 @@ class RecipeSearchAPI(APIView):
             'total': total,
             'next_page': page + 1 if more else None,
         })
+
+
+class RecipeDetailAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, recipe_id):
+        try:
+            recipe = planner.recipe_detail(recipe_id)
+        except SpoonacularError as error:
+            return failure_response(error)
+        if recipe is None:
+            return Response({'detail': RECIPE_GONE}, status=status.HTTP_404_NOT_FOUND)
+        return Response(RecipeDetailSerializer(recipe).data)
 
 
 class PlanFormOptionsAPI(APIView):
