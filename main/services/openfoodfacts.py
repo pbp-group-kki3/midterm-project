@@ -9,7 +9,7 @@ from django.core.cache import cache # implement cache by using django's short te
 from main.services.grading import spoonfeed_grade # import spoonfeed grade
 
 # root address of open food facts API (indonesia focused)
-BASE_URL = "https://world.openfoodfacts.org"
+BASE_URL = "https://id.openfoodfacts.org"
 
 # headers for every request
 HEADERS = {"User-Agent": os.environ.get("OFF_USER_AGENT", "SpoonFed/1.0")}
