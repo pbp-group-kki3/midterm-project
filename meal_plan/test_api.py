@@ -28,7 +28,7 @@ class MealPlanAPITests(MealPlanTestCase):
     def test_every_endpoint_needs_login(self):
         plan = self.make_plan()
         entry = plan.entries.first()
-        for url in [API, f'{API}{plan.pk}/', f'{API}{plan.pk}/meals/{entry.pk}/options/', f'{API}recipes/', f'{API}form-options/']:
+        for url in [API, f'{API}{plan.pk}/', f'{API}{plan.pk}/meals/{entry.pk}/options/', f'{API}recipes/', f'{API}recipes/101/', f'{API}form-options/']:
             self.assertEqual(self.client.get(url).status_code, 403, url)
         self.assertEqual(self.client.post(API, self.plan_data(), format='json').status_code, 403)
         self.assertEqual(self.client.delete(f'{API}{plan.pk}/').status_code, 403)
@@ -262,3 +262,57 @@ class MealPlanAPITests(MealPlanTestCase):
         self.assertEqual(client.post(f'{API}{plan.pk}/meals/{entry.pk}/replace/', {'recipe_id': 401}, format='json').status_code, 200)
         self.assertEqual(client.delete(f'{API}{plan.pk}/').status_code, 204)
         self.assertEqual(list(MealPlan.objects.values_list('name', flat=True)), ['App week'])
+
+    def test_recipe_detail(self):
+        self.api.add(make_recipe(
+            201,
+            'Chickpea Bruschetta',
+            kcal=320,
+            protein=11,
+            carbs=42.1,
+            fat=9.3,
+            vegan=True,
+            vegetarian=True,
+            dairyFree=True,
+            extendedIngredients=[{'original': '1 can chickpeas'}, {'name': 'basil'}, {'original': '  '}, 'oops'],
+            analyzedInstructions=[{'steps': [{'step': 'Toast the bread.'}, {'step': ' '}, {'step': 'Top with chickpeas.'}]}],
+        ))
+        self.login()
+        response = self.client.get(f'{API}recipes/201/')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['id'], 201)
+        self.assertEqual(data['title'], 'Chickpea Bruschetta')
+        self.assertEqual(data['image_url'], 'https://img.spoonacular.com/recipes/201-556x370.jpg')
+        self.assertEqual((data['ready_in_minutes'], data['servings'], data['calories']), (30, 2, 320))
+        self.assertEqual((data['protein'], data['carbs'], data['fat']), (11.0, 42.1, 9.3))
+        self.assertEqual(data['source_url'], 'https://example.com/recipes/201')
+        self.assertEqual(data['labels'], ['Vegan', 'Dairy free'])
+        self.assertTrue(data['available'])
+        self.assertEqual(data['ingredients'], ['1 can chickpeas', 'basil'])
+        self.assertEqual(data['steps'], ['Toast the bread.', 'Top with chickpeas.'])
+
+    def test_recipe_detail_without_steps(self):
+        self.login()
+        data = self.client.get(f'{API}recipes/101/').json()
+        self.assertEqual(data['ingredients'], ['1 cup oats'])
+        self.assertEqual(data['steps'], [])
+
+    def test_recipe_detail_reuses_cached_recipe(self):
+        self.login()
+        self.client.get(f'{API}recipes/101/')
+        self.client.get(f'{API}recipes/101/')
+        self.assertEqual(len(self.api.calls_to('/recipes/informationBulk')), 1)
+
+    def test_recipe_detail_unknown_recipe(self):
+        self.login()
+        response = self.client.get(f'{API}recipes/999/')
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()['detail'], 'That recipe could not be found.')
+
+    def test_recipe_detail_when_spoonacular_fails(self):
+        self.api.failures['/recipes/informationBulk'] = 402
+        self.login()
+        response = self.client.get(f'{API}recipes/101/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()['detail'], MESSAGES['quota'])

@@ -73,6 +73,11 @@ class ReplacementSerializer(RecipeSerializer):
     in_plan = serializers.BooleanField(read_only=True)
 
 
+class RecipeDetailSerializer(RecipeSerializer):
+    ingredients = serializers.ListField(child=serializers.CharField(), read_only=True)
+    steps = serializers.ListField(child=serializers.CharField(), read_only=True)
+
+
 class MealSerializer(serializers.Serializer):
     id = serializers.IntegerField(source='entry.pk', read_only=True)
     slot = serializers.CharField(source='entry.slot', read_only=True)
