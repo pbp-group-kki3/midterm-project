@@ -18,6 +18,7 @@ from rest_framework.reverse import reverse
 from blog.models import SavedArticle
 from comparison.models import SavedComparison
 from main.models import FavoriteProduct, ViewHistory
+from profiles.models import Profile
 from profiles.preferences import ALLERGY_CHOICES, DIET_CHOICES
 from profiles.saved import SAVED_CATEGORIES, saved_items
 from profiles.serializers import ProfileSerializer, RegisterSerializer
@@ -37,7 +38,9 @@ def api_auth_root(request):
             "register": reverse("api_register", request=request),
             "logout": reverse("api_logout", request=request),
             "profile": reverse("api_profile", request=request),
-            "profile_picture_delete": reverse("api_profile_picture_delete", request=request),
+            "profile_picture_delete": reverse(
+                "api_profile_picture_delete", request=request
+            ),
             "profile_delete": reverse("api_profile_delete", request=request),
             "password_change": reverse("api_change_password", request=request),
             "saved": reverse("api_saved_list", request=request),
@@ -56,7 +59,9 @@ def api_login(request):
         return Response(
             {
                 "authenticated": request.user.is_authenticated,
-                "username": request.user.username if request.user.is_authenticated else None,
+                "username": (
+                    request.user.username if request.user.is_authenticated else None
+                ),
                 "post_payload_example": {
                     "username": "your_username",
                     "password": "your_password",
@@ -65,8 +70,8 @@ def api_login(request):
             status=status.HTTP_200_OK,
         )
 
-    username = request.data.get("username", "").strip()
-    password = request.data.get("password", "")
+    username = (request.data.get("username") or "").strip()
+    password = request.data.get("password") or ""
 
     user = authenticate(request, username=username, password=password)
     if user is None:
@@ -88,12 +93,14 @@ def api_login(request):
         )
 
     login(request, user)
+    profile, _ = Profile.objects.get_or_create(user=user)
     return Response(
         {
             "status": True,
             "message": "Login successful!",
             "username": user.username,
             "email": user.email,
+            "profile": ProfileSerializer(profile, context={"request": request}).data,
         },
         status=status.HTTP_200_OK,
     )
@@ -102,6 +109,7 @@ def api_login(request):
 @api_view(["GET", "POST"])
 @authentication_classes([CsrfExemptSessionAuthentication])
 @permission_classes([AllowAny])
+@parser_classes([JSONParser, MultiPartParser, FormParser])
 def api_register(request):
     if request.method == "GET":
         return Response(
@@ -151,7 +159,9 @@ def api_logout(request):
         return Response(
             {
                 "authenticated": request.user.is_authenticated,
-                "username": request.user.username if request.user.is_authenticated else None,
+                "username": (
+                    request.user.username if request.user.is_authenticated else None
+                ),
                 "detail": "Click POST below to log out.",
             },
             status=status.HTTP_200_OK,
@@ -174,7 +184,7 @@ def api_logout(request):
 @permission_classes([IsAuthenticated])
 @parser_classes([JSONParser, MultiPartParser, FormParser])
 def api_profile(request):
-    profile = request.user.profile
+    profile, _ = Profile.objects.get_or_create(user=request.user)
 
     if request.method == "GET":
         serializer = ProfileSerializer(profile, context={"request": request})
@@ -211,7 +221,7 @@ def api_profile(request):
 @authentication_classes([CsrfExemptSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_profile_picture_delete(request):
-    profile = request.user.profile
+    profile, _ = Profile.objects.get_or_create(user=request.user)
     if profile.profile_picture:
         profile.profile_picture.delete(save=True)
 
@@ -277,6 +287,7 @@ def api_profile_delete(request):
 
 
 @api_view(["GET"])
+@authentication_classes([CsrfExemptSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_saved_list(request):
     valid_categories = {key for key, _ in SAVED_CATEGORIES}
@@ -341,6 +352,7 @@ def api_saved_remove(request, item_type, pk):
 
 
 @api_view(["GET"])
+@authentication_classes([CsrfExemptSessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_history_list(request):
     records = ViewHistory.objects.filter(user=request.user).order_by("-viewed_at")
