@@ -528,3 +528,40 @@ def browse_recipes(filters, page=1):
     cards = [_remember(card_from_recipe(recipe)) for recipe in data.get('results') or [] if spoonacular.is_recipe(recipe)]
     total = _positive_int(data.get('totalResults')) or 0
     return cards, max(total, (page - 1) * RECIPES_PER_PAGE + len(cards))
+
+
+def _ingredient_lines(recipe):
+    lines = []
+    for item in recipe.get('extendedIngredients') or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get('original') or item.get('name') or '').strip()
+        if text:
+            lines.append(text)
+    return lines
+
+
+def _step_lines(recipe):
+    steps = []
+    for block in recipe.get('analyzedInstructions') or []:
+        if not isinstance(block, dict):
+            continue
+        for step in block.get('steps') or []:
+            text = str(step.get('step') or '').strip() if isinstance(step, dict) else ''
+            if text:
+                steps.append(text)
+    return steps
+
+
+def recipe_detail(recipe_id):
+    recipe_id = _positive_int(recipe_id)
+    if recipe_id is None:
+        return None
+    recipes, error = spoonacular.get_recipes([recipe_id])
+    recipe = recipes.get(recipe_id)
+    if recipe is None:
+        if error is not None:
+            raise error
+        return None
+    detail = _remember(card_from_recipe(recipe))
+    return dict(detail, ingredients=_ingredient_lines(recipe), steps=_step_lines(recipe))

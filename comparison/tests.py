@@ -466,7 +466,7 @@ class ComparisonServiceTests(SimpleTestCase):
         self.assertTrue(all(not cell["is_better"] for row in rows for cell in row["cells"]))
 
     def test_product_loading_keeps_available_order_and_source_data(self):
-        first = {"code": "111", "nutriscore_grade": " B ", "ecoscore_grade": "d", "nova_group": "2"}
+        first = {"code": "111", "nutriscore_grade": " B ", "ecoscore_grade": "a-plus", "nova_group": "2"}
         third = {"code": "333", "nutriscore_grade": "a", "ecoscore_grade": "b", "nova_group": 1}
         original = first.copy()
 
@@ -478,6 +478,7 @@ class ComparisonServiceTests(SimpleTestCase):
         self.assertEqual([product["compare_barcode"] for product in products], ["111", "333"])
         self.assertEqual(unavailable, ["222"])
         self.assertEqual(products[0]["compare_nutri"], "b")
+        self.assertEqual(products[0]["compare_green"], "A+")
         self.assertEqual(products[0]["compare_nova"], 2)
         self.assertEqual(products[0]["compare_score"], 70)
         self.assertEqual(first, original)

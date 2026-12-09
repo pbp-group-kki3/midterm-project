@@ -5,7 +5,6 @@ from main.models import FavoriteProduct
 from blog.models import SavedArticle
 
 
-# Define the categories supported by the Saved filter links.
 SAVED_CATEGORIES = (
     ("all", "All"),
     ("product", "Products"),
@@ -15,19 +14,18 @@ SAVED_CATEGORIES = (
 )
 
 
-# Prepare owned persisted records for the shared Saved row template.
 def saved_items(user, category):
     items = []
 
-    # Product removal deletes the favorite record rather than product data.
     if category in ("all", "product"):
         for record in FavoriteProduct.objects.filter(user=user):
             items.append({
+                "id": record.pk,
+                "item_type": "product",
                 "title": record.product_name or record.barcode,
                 "type": "Product",
                 "metadata": f"Barcode {record.barcode}",
                 "created_at": record.created_at,
-                # change: ?source=saved tells the product page to show "Back to Saved"
                 "open_url": reverse(
                     "main:product_detail",
                     args=[record.barcode],
@@ -38,10 +36,12 @@ def saved_items(user, category):
                 ),
             })
 
-    # Reuse the existing SavedComparison model.
+
     if category in ("all", "comparison"):
         for record in SavedComparison.objects.filter(user=user):
             items.append({
+                "id": record.pk,
+                "item_type": "comparison",
                 "title": record.name,
                 "type": "Comparison",
                 "metadata": (
@@ -59,7 +59,7 @@ def saved_items(user, category):
                 ),
             })
 
-    # Saved Meal of the Day records (with snapshot metadata fallback).
+    # Saved Meal of the Day records
     if category in ("all", "meal"):
         try:
             from food_of_the_day.models import SavedMeal
@@ -86,11 +86,12 @@ def saved_items(user, category):
                 metadata = " · ".join(meta_parts) if meta_parts else "Meal of the Day"
 
                 items.append({
+                    "id": record.pk,
+                    "item_type": "meal",
                     "title": title,
                     "type": "Meal",
                     "metadata": metadata,
                     "created_at": record.created_at,
-                    # change: ?source=saved tells the meal page to show "Back to Saved"
                     "open_url": reverse(
                         "food_of_the_day:detail",
                         args=[record.meal.pk],
@@ -109,6 +110,8 @@ def saved_items(user, category):
             snapshot = record.snapshot_data
 
             items.append({
+                "id": record.pk,
+                "item_type": "article",
                 "title": snapshot.get("title", "Saved article"),
                 "type": "Article",
                 "metadata": (
@@ -128,7 +131,7 @@ def saved_items(user, category):
                 "can_remove_article": True,
             })
 
-    # Display the newest persisted records first.
+    # Display the newest records first.
     return sorted(
         items,
         key=lambda item: item["created_at"],
