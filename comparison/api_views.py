@@ -1,12 +1,15 @@
+from django.conf import settings
+from django.middleware.csrf import get_token
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from comparison.models import SavedComparison
 from comparison.serializers import (
@@ -32,6 +35,18 @@ class MobileSessionAuthentication(SessionAuthentication):
             return super().enforce_csrf(request)
 
 
+@never_cache
+@api_view(["GET"])
+@authentication_classes([MobileSessionAuthentication])
+@permission_classes([IsAuthenticated])
+def csrf_token(request):
+    origin = request.headers.get("Origin")
+    same_origin = f"{request.scheme}://{request.get_host()}"
+    if origin and origin != same_origin and origin not in settings.COMPARISON_WEB_ORIGINS:
+        return Response({"detail": "Flutter origin is not trusted."}, status=403)
+    return Response({"token": get_token(request)})
+
+
 def comparison_table(barcodes):
     products, unavailable = load_comparison_products(barcodes)
     return {
@@ -49,7 +64,14 @@ def comparison_table(barcodes):
     }
 
 
+class ComparisonPreviewThrottle(UserRateThrottle):
+    # A preview can look up three external products. Normal scrolling is local.
+    scope = "comparison_preview"
+    rate = "60/min"
+
+
 @api_view(["GET"])
+@throttle_classes([ComparisonPreviewThrottle])
 def preview(request):
     """Compare two or three products using repeated barcode query parameters."""
     barcodes = BarcodeListField().run_validation(request.query_params.getlist("barcode"))

@@ -46,11 +46,17 @@ CSRF_TRUSTED_ORIGINS += [
     value.strip() for value in os.getenv("BLOG_WEB_ORIGINS", "").split(",")
     if value.strip()
 ]
-if DEBUG and not PRODUCTION:
-    CSRF_TRUSTED_ORIGINS.append("http://localhost:7357")
-    
-# Application definition
 
+# Exact Flutter Web origins allowed to obtain a session CSRF token.
+COMPARISON_WEB_ORIGINS = [
+    origin.strip() for origin in os.getenv("COMPARISON_WEB_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if DEBUG and not PRODUCTION:
+    COMPARISON_WEB_ORIGINS.append("http://localhost:7357")
+CSRF_TRUSTED_ORIGINS += COMPARISON_WEB_ORIGINS
+
+# Application definition
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
