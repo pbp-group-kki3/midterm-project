@@ -1,3 +1,6 @@
+from django.conf import settings
+from django.middleware.csrf import get_token
+from django.views.decorators.cache import never_cache
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -23,9 +26,17 @@ from .serializers import (
 from .services import remove_saved_article, save_article_snapshot
 
 
-class CsrfExemptSessionAuthentication(SessionAuthentication):
-    def enforce_csrf(self, request):
-        return
+@never_cache
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def api_session(request):
+    origin = request.headers.get("Origin")
+    same = f"{request.scheme}://{request.get_host()}"
+    if origin and origin != same and origin not in settings.CSRF_TRUSTED_ORIGINS:
+        return Response({"detail": "Untrusted Blog frontend origin."}, status=403)
+    user = request.user
+    viewer = {"id": user.pk, "username": user.username, "is_staff": user.is_staff} if user.is_authenticated else None
+    return Response({"ok": True, "viewer": viewer, "csrf": get_token(request)})
 
 
 def _parse_bool(value):
@@ -44,7 +55,7 @@ def _parse_bool(value):
 
 
 @api_view(["GET", "POST"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def api_article_list_create(request):
     if request.method == "GET":
@@ -111,7 +122,7 @@ def api_article_list_create(request):
 
 
 @api_view(["GET", "PUT", "PATCH", "DELETE"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def api_article_detail(request, slug):
     article = get_object_or_404(Article.objects.select_related("author"), slug=slug)
@@ -188,7 +199,7 @@ def api_article_detail(request, slug):
 
 
 @api_view(["POST"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_article_comment_create(request, slug):
     article = get_object_or_404(Article, slug=slug, is_published=True)
@@ -226,7 +237,7 @@ def api_article_comment_create(request, slug):
 
 
 @api_view(["POST"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_comment_like(request, slug, comment_id):
     article = get_object_or_404(Article, slug=slug, is_published=True)
@@ -258,7 +269,7 @@ def api_comment_like(request, slug, comment_id):
 
 
 @api_view(["POST"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_article_save_toggle(request, slug):
     article = get_object_or_404(Article, slug=slug, is_published=True)
@@ -298,7 +309,7 @@ def api_article_save_toggle(request, slug):
 
 
 @api_view(["GET"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_saved_list(request):
     records = SavedArticle.objects.filter(user=request.user).select_related("article")
@@ -313,7 +324,7 @@ def api_saved_list(request):
 
 
 @api_view(["GET", "DELETE"])
-@authentication_classes([CsrfExemptSessionAuthentication])
+@authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def api_saved_detail_remove(request, pk):
     record = get_object_or_404(
