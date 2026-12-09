@@ -33,6 +33,22 @@ class ComparisonApiTests(APITestCase):
         sugar = next(row for row in rows if row["label"] == "Sugars")
         self.assertEqual([cell["is_better"] for cell in sugar["cells"]], [True, False])
 
+    def test_preview_ranks_extended_green_grades(self):
+        self.lookup.side_effect = {
+            "001": {"ecoscore_grade": "f"},
+            "002": {"ecoscore_grade": "a-plus"},
+            "003": {"product_name": "Product without Green-Score"},
+        }.get
+        response = self.client.get(self.preview, {"barcode": [*self.codes, "003"]})
+        self.assertEqual(response.status_code, 200)
+        rows = response.json()["sections"][0]["rows"]
+        green = next(row for row in rows if row["label"] == "Green-Score")
+        self.assertEqual(green["cells"], [
+            {"display": "F", "is_better": False},
+            {"display": "A+", "is_better": True},
+            {"display": "Not available", "is_better": False},
+        ])
+
     def test_invalid_selection_is_rejected_before_lookup(self):
         self.client.force_login(self.owner)
         for codes in ([], ["001"], ["001"] * 2, ["1", "2", "3", "4"],

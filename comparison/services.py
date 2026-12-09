@@ -1,6 +1,6 @@
 import math
 from main.services.openfoodfacts import get_product
-from main.services.grading import spoonfeed_grade
+from main.services.grading import GREEN_POINTS, NUTRI_POINTS, grade_value, spoonfeed_grade
 
 # === PRODUCTS RETRIEVAL FOR COMPARISON ===
 def load_comparison_products(barcodes):
@@ -24,9 +24,8 @@ def load_comparison_products(barcodes):
         product["compare_nutri"] = normalize_grade(
             product.get("nutriscore_grade")
         )
-        product["compare_green"] = normalize_grade(
-            product.get("ecoscore_grade")
-        )
+        green_grade = normalize_grade(product.get("ecoscore_grade"), GREEN_POINTS)
+        product["compare_green"] = grade_value(green_grade, GREEN_POINTS)
         product["compare_nova"] = normalize_nova(
             product.get("nova_group")
         )
@@ -53,12 +52,12 @@ def build_comparison_sections(products, nutrition_rows):
     ]
 
 # === SCORES ===
-def normalize_grade(value):
+def normalize_grade(value, points=NUTRI_POINTS):
     if not isinstance(value, str):
         return None
 
     grade = value.strip().lower()
-    return grade if grade in "abcde" and len(grade) == 1 else None
+    return grade if grade in points else None
 
 
 def normalize_nova(value):
@@ -108,29 +107,21 @@ def build_score_rows(products):
         },
     ]
 
-    grade_ranks = {
-        "a": 1,
-        "b": 2,
-        "c": 3,
-        "d": 4,
-        "e": 5,
-    }
-
-    for label, field in [
-        ("Nutri-Score", "nutriscore_grade"),
-        ("Green-Score", "ecoscore_grade"),
+    for label, field, points in [
+        ("Nutri-Score", "nutriscore_grade", NUTRI_POINTS),
+        ("Green-Score", "ecoscore_grade", GREEN_POINTS),
     ]:
         grades = [
-            normalize_grade(product.get(field))
+            normalize_grade(product.get(field), points)
             for product in products
         ]
 
         displays = [
-            grade.upper() if grade else "Not available"
+            grade_value(grade, points) if grade else "Not available"
             for grade in grades
         ]
 
-        ranks = [grade_ranks.get(grade) for grade in grades]
+        ranks = [-points[grade] if grade is not None else None for grade in grades]
 
         rows.append({
             "label": label,
