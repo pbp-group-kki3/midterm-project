@@ -37,3 +37,13 @@ class ComparisonMetadataSerializer(serializers.ModelSerializer):
         if not attrs:
             raise serializers.ValidationError("Provide a name or notes to update.")
         return attrs
+
+    def update(self, instance, validated_data):
+        changed = []
+        for field, value in validated_data.items():
+            if getattr(instance, field) != value:
+                setattr(instance, field, value)
+                changed.append(field)
+        if changed:
+            instance.save(update_fields=changed)
+        return instance

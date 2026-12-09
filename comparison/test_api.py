@@ -1,9 +1,14 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache.backends.locmem import LocMemCache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APITestCase, APIClient
 
+from comparison.api_views import ComparisonPreviewThrottle
 from comparison.models import SavedComparison
 
 
@@ -84,6 +89,21 @@ class ComparisonApiTests(APITestCase):
         self.assertEqual(self.client.delete(detail).status_code, 204)
         self.assertEqual(self.client.get(detail).status_code, 404)
 
+    @override_settings(COMPARISON_WEB_ORIGINS=["http://localhost:7357"],
+                       CSRF_TRUSTED_ORIGINS=["http://localhost:7357"])
+    def test_browser_save_uses_token_from_trusted_frontend(self):
+        url = reverse("comparison_api:csrf_token")
+        origin = {"HTTP_ORIGIN": "http://localhost:7357"}
+        self.assertEqual(self.client.get(url, **origin).status_code, 403)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get(url, HTTP_ORIGIN="https://other.example").status_code, 403)
+        token = self.client.get(url, **origin).json()["token"]
+        self.assertEqual(self.client.post(self.saved, self.payload, format="json", **origin).status_code, 403)
+        response = self.client.post(self.saved, self.payload, format="json",
+                                    HTTP_X_CSRFTOKEN=token, **origin)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.client.get(self.saved).json()[0]["name"], "Breakfast")
+
     def test_saved_records_are_private_and_browser_writes_require_csrf(self):
         obj = SavedComparison.objects.create(user=self.owner, **self.payload)
         detail = reverse("comparison_api:saved_detail", args=[obj.pk])
@@ -97,3 +117,44 @@ class ComparisonApiTests(APITestCase):
         self.client.force_login(self.owner)
         self.assertEqual(self.client.delete(detail, HTTP_ORIGIN="https://example.org").status_code, 403)
         self.assertTrue(SavedComparison.objects.filter(pk=obj.pk).exists())
+
+    def test_collection_query_count_is_constant_and_repeated_patch_skips_write(self):
+        self.client.force_authenticate(user=self.owner)
+        for size in (1, 25):
+            existing = SavedComparison.objects.count()
+            SavedComparison.objects.bulk_create([
+                SavedComparison(user=self.owner, name="Pair", barcodes=[str(n), "1000"])
+                for n in range(existing, size)
+            ])
+            with self.assertNumQueries(1):
+                self.assertEqual(len(self.client.get(self.saved).json()), size)
+        record = SavedComparison.objects.first()
+        url = reverse("comparison_api:saved_detail", args=[record.pk])
+        for notes, expected_writes in [("changed", 1), ("changed", 0)]:
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.patch(url, {"notes": notes}, format="json")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["notes"], notes)
+            writes = [q["sql"] for q in queries if q["sql"].startswith("UPDATE")]
+            self.assertEqual(len(writes), expected_writes)
+            if writes:
+                self.assertNotIn('"barcodes"', writes[0])
+
+    def test_preview_throttle_limits_lookup_and_recovers_after_window(self):
+        cache = LocMemCache("comparison-preview-unit-test", {})
+        cache.clear()
+        self.addCleanup(cache.clear)
+        with (patch.object(ComparisonPreviewThrottle, "cache", cache),
+              patch.object(ComparisonPreviewThrottle, "timer", staticmethod(lambda: 100))):
+            for _ in range(60):
+                self.assertEqual(self.client.get(self.preview, {"barcode": self.codes}).status_code, 200)
+            calls = self.lookup.call_count
+            blocked = self.client.get(self.preview, {"barcode": self.codes})
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked["Retry-After"], "60")
+            self.assertEqual(self.lookup.call_count, calls)
+            self.client.force_authenticate(self.owner)
+            self.assertEqual(self.client.get(self.preview, {"barcode": self.codes}).status_code, 200)
+            self.client.force_authenticate(None)
+            with patch.object(ComparisonPreviewThrottle, "timer", staticmethod(lambda: 161)):
+                self.assertEqual(self.client.get(self.preview, {"barcode": self.codes}).status_code, 200)
