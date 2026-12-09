@@ -91,7 +91,8 @@ def call_api(url, params, field, default=None):
 
 # change: called when both the main API and the backup failed: remember that it's down for 90 s
 def mark_down():
-    cache.set(DOWN_KEY, True, DOWN_SECONDS)
+    # add() only sets the flag once, so calls skipped while it's down can't keep extending it
+    cache.add(DOWN_KEY, True, DOWN_SECONDS)
 
 
 # helper : ask the backup search service. Returns a list of products, or None if it fails too
@@ -221,17 +222,26 @@ def get_alternatives(product, limit=3):
     key = f"off:category:{category}" # one cache entry per category
     candidates = cache.get(key) # look for candidates inside cache first
     if candidates is None:
-        candidates = call_api(               # change: same failure handling as search
-            f"{BASE_URL}/api/v2/search",
-            {"categories_tags": category, "fields": FIELDS, "page_size": 24},
+        candidates = call_api(               # search.pl works on the id. server, /api/v2/search answers 503 there
+            f"{BASE_URL}/cgi/search.pl",
+            {
+                "action": "process",
+                "json": 1,
+                "tagtype_0": "categories",
+                "tag_contains_0": "contains",
+                "tag_0": category,
+                "page_size": 24,
+                "fields": FIELDS,
+            },
             "products",
             default=[],
         )
         if candidates is None:
             candidates = backup_search(f'categories_tags:"{category}"') # normal search failed: try the backup
-        candidates = finish(key, candidates, 60 * 60)   # change: or the last good copy for this category
         if candidates is None:
+            # recommendations are optional: don't mark the whole API as down because of them
             return []
+        remember(key, candidates, 60 * 60)
 
     alternatives = []
     for p in candidates:
