@@ -41,6 +41,14 @@ CSRF_TRUSTED_ORIGINS = [
     "https://*.stndar.dev",
 ]
 
+# Exact origins of the Flutter Web builds allowed to submit session writes.
+CSRF_TRUSTED_ORIGINS += [
+    value.strip() for value in os.getenv("BLOG_WEB_ORIGINS", "").split(",")
+    if value.strip()
+]
+if DEBUG and not PRODUCTION:
+    CSRF_TRUSTED_ORIGINS.append("http://localhost:7357")
+    
 # Application definition
 
 INSTALLED_APPS = [
