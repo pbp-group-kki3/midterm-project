@@ -1,3 +1,5 @@
+import json
+
 from django.contrib.auth.models import User
 from django.utils import timezone
 from rest_framework import serializers
@@ -13,16 +15,33 @@ from profiles.preferences import (
 from profiles.services import get_preferences
 
 
+class JsonStringOrListField(serializers.ListField):
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            stripped = data.strip()
+            if not stripped:
+                data = []
+            else:
+                try:
+                    data = json.loads(stripped)
+                except ValueError:
+                    data = [item.strip() for item in stripped.split(",") if item.strip()]
+        return super().to_internal_value(data)
+
+
 class RegisterSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150)
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True, min_length=8)
     password2 = serializers.CharField(write_only=True, min_length=8)
-    diet = serializers.ListField(
+    diet = JsonStringOrListField(
         child=serializers.CharField(), required=False, default=list
     )
-    allergies = serializers.ListField(
+    allergies = JsonStringOrListField(
         child=serializers.CharField(), required=False, default=list
+    )
+    profile_picture = serializers.ImageField(
+        required=False, allow_null=True, write_only=True
     )
 
     def validate_username(self, value):
@@ -44,14 +63,17 @@ class RegisterSerializer(serializers.Serializer):
         return attrs
 
     def create(self, validated_data):
+        profile_picture = validated_data.pop("profile_picture", None)
         user = User.objects.create_user(
             username=validated_data["username"],
             email=validated_data["email"],
             password=validated_data["password"],
         )
-        profile = user.profile
+        profile, _ = Profile.objects.get_or_create(user=user)
         profile.diet = validated_data["diet"]
         profile.allergies = validated_data["allergies"]
+        if profile_picture is not None:
+            profile.profile_picture = profile_picture
         profile.save()
         return user
 
