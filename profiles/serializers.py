@@ -103,6 +103,14 @@ class ProfileSerializer(serializers.ModelSerializer):
             "available_allergies",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Older accounts may store a single diet or comma-separated selections.
+        # Return the same canonical choices used by Discovery and Meal Plan.
+        for field in ("diet", "allergies"):
+            data[field] = data["computed_preferences"][field]
+        return data
+
     def get_computed_preferences(self, obj):
         return get_preferences(obj.user)
 
@@ -122,10 +130,19 @@ class ProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Date of birth cannot be in the future.")
         return parsed.isoformat()
 
+    @staticmethod
+    def _validate_selection(value):
+        if isinstance(value, str):
+            return
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            raise serializers.ValidationError("Send a list of preference names.")
+
     def validate_diet(self, value):
+        self._validate_selection(value)
         return normalize_diets(value)
 
     def validate_allergies(self, value):
+        self._validate_selection(value)
         return normalize_allergies(value)
 
     def validate_calorie_target(self, value):
