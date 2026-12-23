@@ -4,7 +4,7 @@ from meal_plan.constants import (
     ALLERGY_CHOICES,
     DIET_CHIP_CHOICES,
     MAX_CALORIES,
-    MAX_DAYS,
+    MAX_DAYS, 
     MEAL_FILTER_CHOICES,
     MIN_CALORIES,
     MIN_DAYS,
