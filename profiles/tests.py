@@ -559,6 +559,30 @@ class ProfileApiEndpointTests(TestCase):
         )
         self.client.force_login(self.user)
 
+    def test_mobile_preferences_persist_and_can_be_cleared(self):
+        url = reverse("api_profile")
+        Profile.objects.filter(user=self.user).update(diet="halal", allergies="Milk, Peanuts")
+        detail = self.client.get(url).json()
+        self.assertEqual(detail["diet"], ["halal"])
+        self.assertEqual(detail["allergies"], ["Milk", "Peanuts"])
+        for diet, allergies, calories in [(["vegan"], ["Sesame"], 2100), ([], [], None)]:
+            values = {"diet": diet, "allergies": allergies, "calorie_target": calories}
+            response = self.client.post(url, values, content_type="application/json")
+            self.assertEqual(response.status_code, 200)
+            for key, value in values.items():
+                self.assertEqual(response.json()["profile"][key], value)
+                self.assertEqual(self.client.get(url).json()[key], value)
+        self.other.profile.refresh_from_db()
+        self.assertEqual(self.other.profile.diet, [])
+
+    def test_malformed_preferences_do_not_erase_existing_choices(self):
+        Profile.objects.filter(user=self.user).update(allergies=["Milk"])
+        response = self.client.post(reverse("api_profile"), {"allergies": {"Milk": True}},
+                                    content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.allergies, ["Milk"])
+
     def test_api_profile_picture_delete(self):
         dummy_image = SimpleUploadedFile(
             name='avatar.jpg',
